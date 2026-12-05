@@ -1,0 +1,27 @@
+# Vendor software and anything extracted or decompiled from it: not ours to distribute
+*.exe
+*.zip
+*.7z
+*.msi
+*.dll
+*.pdb
+*.il
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Local data
+logs/
+*.csv
+*.log
+
+# Environment, caches and editor files
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
