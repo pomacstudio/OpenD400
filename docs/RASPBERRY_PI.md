@@ -171,10 +171,13 @@ section).
 
 When the Pi's API was started with `--allow-control`, the window's title says
 **CONTROL ENABLED** and each channel shows its run settings under the readings: **Battery**
-(LiPo, LiFe, LiIon, LiHV, NiMH, NiCd, Pb), **Action** (CHARGE, DISCHARGE, STORAGE, BALANCE
-and so on, depending on the battery), **Cells**, **Charge A**, **Discharge A**, **Cycles**
-and **Cut-off V/cell**, the discharge low-voltage cut-off. Picking a battery fills in its
-defaults, and the allowed range is shown under the fields. Then press **Start** (or **Stop**).
+(LiPo, LiFe, LiIon, LiHV, NiMH, NiCd, Pb) and **Action** (CHARGE, DISCHARGE, STORAGE, BALANCE
+and so on, depending on the battery). The rest depends on the action: a charge shows **Cells**
+and **Charge A**; a discharge shows **Cells**, **Discharge A** and **Cut-off V/cell**, the
+low-voltage cut-off; Storage adds the charge current, and Cycle also shows **Cycles**. The
+confirmation lists the same settings. Picking a battery fills in its defaults, or the
+settings you last started with that battery type, and the allowed range is shown under the
+fields. Then press **Start** (or **Stop**).
 The cut-off is sent with Start and cannot be changed during a run: stop, then start again.
 
 Before anything is sent you get a confirmation with the pack's cut-off and what the balance

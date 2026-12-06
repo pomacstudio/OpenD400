@@ -2,10 +2,16 @@
 from . import protocol as p
 
 
-# Modes that discharge at some point, and the one that only discharges. A plain charge
-# (or balance, fast, auto, re-peak) never uses the discharge current or the cut-off.
-_DISCHARGES = ("DISCHARGE", "CYCLE", "STORAGE")
-_DISCHARGE_ONLY = ("DISCHARGE",)
+# Which settings each action uses. A plain charge (also balance, fast, auto, re-peak) never
+# uses the discharge current or the cut-off; a pure discharge never uses the charge current.
+_FIELDS = {"DISCHARGE": ("discharge", "cutoff"),
+           "STORAGE": ("charge", "discharge", "cutoff"),
+           "CYCLE": ("charge", "discharge", "cycles", "cutoff")}
+
+
+def fields_for(mode):
+    """Names of the settings (cells, charge, discharge, cycles, cutoff) the action `mode` uses."""
+    return ("cells",) + _FIELDS.get(mode, ("charge",))
 
 
 def start_request(settings, skip_cell_check=False):
@@ -35,10 +41,14 @@ def start_summary(port, settings, live):
         detected = ""
     mode = p.MODES[s.battery_type][s.mode]
     lines = [f"Channel {'AB'[port]}", f"{s.cells}S {p.BATTERY_TYPES[s.battery_type]}, {mode}"]
-    if mode not in _DISCHARGE_ONLY:
+    used = fields_for(mode)
+    if "charge" in used:
         lines.append(f"Charge {s.charge_ma / 1000:g} A")
-    if mode in _DISCHARGES:
+    if "discharge" in used:
         lines.append(f"Discharge {s.discharge_ma / 1000:g} A")
+    if "cycles" in used:
+        lines.append(f"Cycles {s.cycles}")
+    if "cutoff" in used:
         lines.append(f"Discharge cut-off {s.cut_mv / 1000:.2f} V per cell "
                      f"({s.cut_mv * s.cells / 1000:.2f} V pack)")
     if detected:

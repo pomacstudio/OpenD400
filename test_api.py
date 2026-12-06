@@ -399,3 +399,56 @@ class LastStartTests(unittest.TestCase):
         bare = Service(make_connect(True, True))
         bare._remember_start(0, self.settings())  # no folder: memory only, no error
         self.assertEqual(bare.status()["last_start"][0]["request"]["cells"], 2)
+
+
+class FormFieldsTests(unittest.TestCase):
+    def test_each_action_uses_only_its_settings(self):
+        from d400.runs import fields_for
+        self.assertEqual(fields_for("CHARGE"), ("cells", "charge"))
+        self.assertEqual(fields_for("BALANCE"), ("cells", "charge"))
+        self.assertEqual(fields_for("DISCHARGE"), ("cells", "discharge", "cutoff"))
+        self.assertIn("cycles", fields_for("CYCLE"))
+
+    def test_confirmation_leaves_out_what_the_action_does_not_use(self):
+        from d400.runs import start_summary
+        s = p.ChargeSettings(battery_type=0, cells=2, mode=0, charge_ma=1000,
+                             discharge_ma=1500, cut_mv_per_cell=3450)
+        text = start_summary(0, s, None)[0]
+        self.assertIn("Charge 1 A", text)
+        self.assertNotIn("ischarge", text)
+        s.mode = 3
+        text = start_summary(0, s, None)[0]
+        self.assertIn("Discharge 1.5 A", text)
+        self.assertIn("cut-off 3.45", text)
+        self.assertNotIn("Charge 1 A", text)
+
+    def test_form_shows_only_used_fields_and_remembers_per_battery(self):
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+            root = tk.Tk()
+        except Exception:
+            self.skipTest("no display")
+        self.addCleanup(root.destroy)
+        from d400.startform import StartForm
+        sent = []
+        form = StartForm(root, 0, lambda: None, lambda *a: sent.append(a), lambda port: None)
+        form.pack()
+        root.update()
+        shown = lambda: {n for n, (_l, w) in form.rows.items() if w.winfo_ismapped()}
+        form.mode.set("CHARGE")
+        form.update_fields()
+        root.update()
+        self.assertEqual(shown(), {"battery", "mode", "cells", "charge"})
+        form.mode.set("DISCHARGE")
+        form.update_fields()
+        root.update()
+        self.assertEqual(shown(), {"battery", "mode", "cells", "discharge", "cutoff"})
+        form.vars["cutoff"].set("3.50")
+        messagebox.askyesno = lambda *a, **k: True
+        form.submit()
+        form.battery.current(4)
+        form.battery_changed()
+        form.battery.current(0)
+        form.battery_changed()
+        self.assertEqual((form.mode.get(), form.vars["cutoff"].get()), ("DISCHARGE", "3.50"))
