@@ -47,12 +47,13 @@ class SimulatedTransport:
         cmd, port = report[3], report[5]
         r = bytearray(65)
         r[1], r[2] = cmd, port
-        if cmd == p.CMD_START:
+        if cmd == p.CMD_START:  # the real charger starts and sends no reply we recognise
             self.started[port] = time.monotonic()
-            r[1] = p.REPLY_ACK
-        elif cmd in (p.CMD_STOP, p.CMD_WRITE_SYSTEM):
-            if cmd == p.CMD_STOP:
-                self.started.pop(port, None)
+            return
+        elif cmd == p.CMD_STOP:
+            self.started.pop(port, None)
+            return
+        elif cmd == p.CMD_WRITE_SYSTEM:
             r[1] = p.REPLY_ACK
         elif cmd == p.CMD_MACHINE_ID:
             r[2:8] = p.D400_CORE_TYPE.encode()
@@ -84,11 +85,14 @@ READ_COMMANDS = frozenset((p.CMD_REALTIME, p.CMD_MACHINE_ID,
 
 
 class Charger:
-    def __init__(self, transport, timeout: float = 1.0, read_only: bool = False):
+    def __init__(self, transport, timeout: float = 1.0, read_only: bool = False,
+                 confirm_s: float = 5.0):
         self._read_only = read_only
         self._t = transport
         self._timeout = timeout
+        self._confirm_s = confirm_s
         self._lock = threading.Lock()
+        self.last_replies = []  # reports the charger sent after the last start or stop
 
     def _request(self, cmd, port, expect, payload=b"") -> bytes:
         if self._read_only and cmd not in READ_COMMANDS:
@@ -109,14 +113,53 @@ class Charger:
                     return r
             raise DeviceError(f"No reply to command 0x{cmd:02X}")
 
+    def _send(self, cmd, port, payload=b""):
+        """Send a command and collect whatever the charger sends back for a moment.
+
+        A real D400 acts on start and stop without an acknowledgement that matches anything
+        we expected, and the original software does not wait for one either. So the result
+        is checked by reading the channel's state (see _confirm); the replies are kept in
+        `last_replies` so they can be logged and studied.
+        """
+        if self._read_only and cmd not in READ_COMMANDS:
+            raise DeviceError("Read-only mode: command not sent")
+        replies = []
+        with self._lock:
+            while self._t.read(1):  # drop stale reports
+                pass
+            self._t.write(p.build_packet(cmd, port, payload))
+            deadline = time.monotonic() + 0.3
+            while time.monotonic() < deadline:
+                r = self._t.read(50)
+                if r:
+                    replies.append(r)
+                else:
+                    time.sleep(0.01)
+        self.last_replies = replies
+
+    def _confirm(self, port, running, what):
+        """Wait until the channel reports running (or not running), as the command asked."""
+        deadline = time.monotonic() + self._confirm_s
+        while True:
+            live = self.realtime(port)
+            if (live.status in p.STATUS_WORKING) == running:
+                return
+            if time.monotonic() >= deadline:
+                raise DeviceError(
+                    f"The charger did not report channel {'AB'[port]} as {what} within "
+                    f"{self._confirm_s:g} s of the command. It says: {p.status_text(live.status)}.")
+            time.sleep(0.25)
+
     def machine_info(self):
         return p.parse_machine_info(self._request(p.CMD_MACHINE_ID, 0, p.CMD_MACHINE_ID))
 
     def start(self, port: int, settings) -> None:
-        self._request(p.CMD_START, port, p.REPLY_ACK, settings.payload())
+        self._send(p.CMD_START, port, settings.payload())
+        self._confirm(port, True, "running")
 
     def stop(self, port: int) -> None:
-        self._request(p.CMD_STOP, port, p.REPLY_ACK)
+        self._send(p.CMD_STOP, port)
+        self._confirm(port, False, "stopped")
 
     def realtime_raw(self, port: int) -> bytes:
         return self._request(p.CMD_REALTIME, port, p.CMD_REALTIME)

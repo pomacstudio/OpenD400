@@ -25,11 +25,13 @@ class Channel(ttk.Frame):
         self.charge = tk.StringVar(value="1.0")
         self.discharge = tk.StringVar(value="1.0")
         self.cycles = tk.StringVar(value="1")
+        self.cutoff = tk.StringVar()
         rows = (("Battery", self.battery), ("Mode", self.mode),
                 ("Cells", ttk.Entry(form, textvariable=self.cells, width=14)),
                 ("Charge A", ttk.Entry(form, textvariable=self.charge, width=14)),
                 ("Discharge A", ttk.Entry(form, textvariable=self.discharge, width=14)),
-                ("Cycles", ttk.Entry(form, textvariable=self.cycles, width=14)))
+                ("Cycles", ttk.Entry(form, textvariable=self.cycles, width=14)),
+                ("Cut-off V/cell", ttk.Entry(form, textvariable=self.cutoff, width=14)))
         for row, (label, widget) in enumerate(rows):
             ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", pady=2)
             widget.grid(row=row, column=1, pady=2)
@@ -37,11 +39,11 @@ class Channel(ttk.Frame):
         self.battery.bind("<<ComboboxSelected>>", lambda _e: self.battery_changed())
         self.battery_changed()
 
-        ttk.Button(form, text="Start", command=self.start).grid(row=6, column=0, pady=6)
-        ttk.Button(form, text="Stop", command=self.stop).grid(row=6, column=1, pady=6)
-        ttk.Button(form, text="Export CSV", command=self.export).grid(row=7, columnspan=2)
+        ttk.Button(form, text="Start", command=self.start).grid(row=7, column=0, pady=6)
+        ttk.Button(form, text="Stop", command=self.stop).grid(row=7, column=1, pady=6)
+        ttk.Button(form, text="Export CSV", command=self.export).grid(row=8, columnspan=2)
         self.readout = ttk.Label(form, text="Idle", justify="left", font=("Menlo", 11))
-        self.readout.grid(row=8, columnspan=2, sticky="w", pady=8)
+        self.readout.grid(row=9, columnspan=2, sticky="w", pady=8)
 
         self.canvas = tk.Canvas(self, width=640, height=420, background="white")
         self.canvas.pack(side="left", fill="both", expand=True, padx=(8, 0))
@@ -51,13 +53,15 @@ class Channel(ttk.Frame):
         self.mode["values"] = p.MODES[t]
         self.mode.current(len(p.MODES[t]) - 1 if t < 4 else 0)
         self.cells.set("2" if t < 4 else "1")
+        self.cutoff.set(f"{p.CUT_MV_PER_CELL[t] / 1000:.2f}")
 
     def settings(self):
         s = p.ChargeSettings(
             battery_type=self.battery.current(), cells=int(self.cells.get()),
             mode=self.mode.current(), charge_ma=round(float(self.charge.get()) * 1000),
             discharge_ma=round(float(self.discharge.get()) * 1000),
-            cycles=int(self.cycles.get()))
+            cycles=int(self.cycles.get()),
+            cut_mv_per_cell=round(float(self.cutoff.get()) * 1000))
         s.validate()
         return s
 
@@ -83,7 +87,9 @@ class Channel(ttk.Frame):
                     else "No balance lead detected: cell count NOT checked.")
         summary = (f"Channel {'AB'[self.port]}\n{s.cells}S {p.BATTERY_TYPES[s.battery_type]}, "
                    f"{self.mode.get()}\nCharge {s.charge_ma / 1000:g} A, "
-                   f"discharge {s.discharge_ma / 1000:g} A\n{detected}\n\n"
+                   f"discharge {s.discharge_ma / 1000:g} A\n"
+                   f"Discharge cut-off {s.cut_mv / 1000:.2f} V per cell "
+                   f"({s.cut_mv * s.cells / 1000:.2f} V pack)\n{detected}\n\n"
                    "Does this match the connected battery?")
         if messagebox.askyesno("Confirm start", summary):
             if self.app.call(lambda c: c.start(self.port, s)):

@@ -44,7 +44,8 @@ On Windows, use `python` instead of `python3`, and `.venv\Scripts\` instead of `
 
 ## Monitor (recommended)
 
-Sends read commands only. It cannot start, stop or change anything.
+With the charger on this computer's USB port it sends read commands only: it cannot start,
+stop or change anything. (Through a Raspberry Pi it can, if you switch that on: see below.)
 
 ```bash
 .venv/bin/python -m d400.monitor
@@ -54,11 +55,22 @@ Start the charge on the charger itself. Each channel shows time, voltage, curren
 capacity, charger temperature, cell voltages and graphs. Every reading is saved to a CSV
 file in `logs/`, in the folder you run the command from.
 
+To watch a charger connected to a Raspberry Pi instead, click **Connection...** in the
+window, choose *Another computer running the OpenD400 API* and enter its address and token (see [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md)).
+If the Pi has control enabled, each channel also shows its run settings (battery, action, cells, currents and the
+discharge cut-off) with **Start** and **Stop** buttons. Start and stop are not yet verified on a real charger.
+
 On a Mac, stop it sleeping during long sessions:
 
 ```bash
 caffeinate -i .venv/bin/python -m d400.monitor
 ```
+
+## Raspberry Pi and HTTP API
+
+Run it on a Raspberry Pi and query the charger over your network, including starting a run
+with a chosen discharge cut-off: see [docs/RASPBERRY_PI.md](docs/RASPBERRY_PI.md). The read-only API has run on a Raspberry Pi 3 B+; a first Start has been seen to start a run on a real charger, but Stop and the
+discharge cut-off being honoured are not yet verified.
 
 ## Other commands
 
@@ -87,7 +99,9 @@ Stop really stops it.
 ## Limitations
 
 - No firmware update, saved battery programs or Excel export.
-- No screen for system settings or advanced voltage settings.
+- No screen for system settings or the full-charge (end) voltage. The discharge cut-off can
+  be set in the control window, within limits chosen by this project; this is unverified
+  on a charger.
 - D400 only. Other models are refused.
 - Cell readings below 2.5 V are hidden.
 - Without a temperature probe there is no battery temperature. Probe support is untested.

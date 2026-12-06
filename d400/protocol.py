@@ -21,6 +21,10 @@ MODES = (_LITHIUM_MODES,) * 4 + (_NICKEL_MODES,) * 2 + (("CHARGE", "DISCHARGE"),
 MAX_CELLS = (7, 7, 7, 7, 18, 18, 12)
 END_MV_PER_CELL = (4200, 3600, 4100, 4350, 1800, 1800, 2400)
 CUT_MV_PER_CELL = (3200, 2600, 3100, 3200, 1000, 1000, 1800)
+# Lowest discharge cut-off per cell this project accepts. These are conservative limits of
+# this project, not SkyRC's: the original software allows anything from 0 to 5 V.
+MIN_CUT_MV_PER_CELL = (3000, 2500, 3000, 3000, 900, 900, 1750)
+CUT_STEP_MV = 10
 MAX_CHARGE_MA, MAX_DISCHARGE_MA, CURRENT_STEP_MA = 20000, 5000, 100
 
 ERRORS = (
@@ -79,6 +83,11 @@ class ChargeSettings:
     peak_sense_mv: int = 4
     trickle_ma: int = 0
     repeak_count: int = 1
+    cut_mv_per_cell: int = 0  # discharge cut-off per cell; 0 selects the type's default
+
+    @property
+    def cut_mv(self) -> int:
+        return self.cut_mv_per_cell or CUT_MV_PER_CELL[self.battery_type]
 
     def validate(self) -> None:
         t = self.battery_type
@@ -92,6 +101,10 @@ class ChargeSettings:
                                  ("discharge", self.discharge_ma, MAX_DISCHARGE_MA)):
             if not CURRENT_STEP_MA <= value <= top or value % CURRENT_STEP_MA:
                 raise ValueError(f"{name} current must be 0.1-{top / 1000:g} A in 0.1 A steps")
+        low, high = MIN_CUT_MV_PER_CELL[t], END_MV_PER_CELL[t] - 100
+        if not low <= self.cut_mv <= high or self.cut_mv % CUT_STEP_MV:
+            raise ValueError(f"{BATTERY_TYPES[t]} discharge cut-off must be "
+                             f"{low / 1000:.2f}-{high / 1000:.2f} V per cell, in 0.01 V steps")
         for value in (self.cycles, self.rest_minutes, self.cycle_order,
                       self.peak_sense_mv, self.repeak_count):
             if not 0 <= value <= 255:
@@ -104,7 +117,7 @@ class ChargeSettings:
             bytes((t, self.cells, self.mode)),
             _be16(self.charge_ma), _be16(self.discharge_ma),
             bytes((self.cycles, self.rest_minutes, self.cycle_order, self.peak_sense_mv)),
-            _be16(CUT_MV_PER_CELL[t] * self.cells),  # pack discharge cut-off
+            _be16(self.cut_mv * self.cells),  # pack discharge cut-off
             _be16(END_MV_PER_CELL[t]),               # per-cell end voltage
             _be16(self.trickle_ma),
             bytes((self.repeak_count,)),

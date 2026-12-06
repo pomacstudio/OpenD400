@@ -1,6 +1,6 @@
 import unittest
 
-from d400 import monitor, protocol as p
+from d400 import protocol as p
 from d400.device import Charger, DeviceError, SimulatedTransport
 
 
@@ -22,6 +22,19 @@ class ProtocolTests(unittest.TestCase):
                     dict(battery_type=6, mode=4)):
             with self.subTest(bad), self.assertRaises(ValueError):
                 p.ChargeSettings(**bad).payload()
+
+    def test_cut_off(self):
+        default = p.ChargeSettings(cells=3).payload()
+        self.assertEqual(default[11:13], (3200 * 3).to_bytes(2, "big"))
+        custom = p.ChargeSettings(cells=3, cut_mv_per_cell=3400).payload()
+        self.assertEqual(custom[11:13], (3400 * 3).to_bytes(2, "big"))
+        self.assertEqual(custom[:11], default[:11])
+        self.assertEqual(custom[13:], default[13:])
+        for bad in (2990, 3405, 4100 + 10, 0 + 10):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                p.ChargeSettings(cut_mv_per_cell=bad).payload()
+        for t, defaults in enumerate(p.CUT_MV_PER_CELL):  # the original's defaults stay valid
+            p.ChargeSettings(battery_type=t, mode=0, cut_mv_per_cell=defaults).validate()
 
     def test_status(self):
         self.assertEqual(p.status_text(128), "Error: Input low")
@@ -71,6 +84,45 @@ class SimulatorTests(unittest.TestCase):
         c.stop(0)
         self.assertEqual(c.realtime(0).status, 0)
 
+    def test_start_and_stop_need_no_acknowledgement_only_a_changed_state(self):
+        """The real D400 started a run and sent back nothing we recognised (2026-12-06)."""
+        sim = SimulatedTransport()  # acts on start and stop and stays silent, like the real one
+        c = Charger(sim, confirm_s=1.0)
+        c.start(0, p.ChargeSettings())
+        self.assertEqual(c.last_replies, [])
+        self.assertEqual(c.realtime(0).status, 1)
+        c.stop(0)
+        self.assertEqual(c.realtime(0).status, 0)
+
+    def test_a_command_the_charger_ignores_is_reported(self):
+        class Deaf(SimulatedTransport):
+            def write(self, report):
+                if report[3] in (p.CMD_START, p.CMD_STOP):
+                    self.sent.append(report)  # received, but the charger does nothing
+                    return
+                super().write(report)
+
+        deaf = Deaf()
+        c = Charger(deaf, confirm_s=0.5)
+        with self.assertRaisesRegex(DeviceError, "did not report channel A as running"):
+            c.start(0, p.ChargeSettings())
+        import time
+        deaf.started[1] = time.monotonic()  # running although we ask it to stop
+        with self.assertRaisesRegex(DeviceError, "did not report channel B as stopped"):
+            c.stop(1)
+
+    def test_replies_to_a_start_are_kept_for_study(self):
+        class Echo(SimulatedTransport):
+            def write(self, report):
+                super().write(report)
+                if report[3] == p.CMD_START:
+                    self._reply = bytes(report)
+
+        c = Charger(Echo(), confirm_s=1.0)
+        c.start(0, p.ChargeSettings())
+        self.assertEqual(len(c.last_replies), 1)
+        self.assertEqual(c.last_replies[0][3], p.CMD_START)
+
     def test_read_only_sends_no_control_commands(self):
         sim = SimulatedTransport()
         c = Charger(sim, read_only=True)
@@ -92,6 +144,13 @@ class SimulatorTests(unittest.TestCase):
         c.write_system(0, s)
         self.assertEqual(sim.sent[-1][6:21], s.payload())
 
+try:
+    from d400 import monitor
+except ImportError:  # no Tkinter, for example on a headless Raspberry Pi
+    monitor = None
+
+
+@unittest.skipIf(monitor is None, "Tkinter not available")
 class AxisTests(unittest.TestCase):
     def test_value_ticks_enclose_data(self):
         for low, high in ((14.43, 15.28), (0, 1.535), (0, 136), (3.597, 3.84), (5, 5), (0, 0)):
