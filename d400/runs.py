@@ -2,6 +2,12 @@
 from . import protocol as p
 
 
+# Modes that discharge at some point, and the one that only discharges. A plain charge
+# (or balance, fast, auto, re-peak) never uses the discharge current or the cut-off.
+_DISCHARGES = ("DISCHARGE", "CYCLE", "STORAGE")
+_DISCHARGE_ONLY = ("DISCHARGE",)
+
+
 def start_request(settings, skip_cell_check=False):
     """JSON body for POST /channels/<A|B>/start. The cut-off is always sent explicitly."""
     body = {"battery": p.BATTERY_TYPES[settings.battery_type], "cells": settings.cells,
@@ -27,10 +33,15 @@ def start_summary(port, settings, live):
         detected = "No balance lead detected: the cell count will NOT be checked."
     else:
         detected = ""
-    text = (f"Channel {'AB'[port]}\n{s.cells}S {p.BATTERY_TYPES[s.battery_type]}, "
-            f"{p.MODES[s.battery_type][s.mode]}\n"
-            f"Charge {s.charge_ma / 1000:g} A, discharge {s.discharge_ma / 1000:g} A\n"
-            f"Discharge cut-off {s.cut_mv / 1000:.2f} V per cell "
-            f"({s.cut_mv * s.cells / 1000:.2f} V pack)\n{detected}\n\n"
-            "Does this match the connected battery?")
+    mode = p.MODES[s.battery_type][s.mode]
+    lines = [f"Channel {'AB'[port]}", f"{s.cells}S {p.BATTERY_TYPES[s.battery_type]}, {mode}"]
+    if mode not in _DISCHARGE_ONLY:
+        lines.append(f"Charge {s.charge_ma / 1000:g} A")
+    if mode in _DISCHARGES:
+        lines.append(f"Discharge {s.discharge_ma / 1000:g} A")
+        lines.append(f"Discharge cut-off {s.cut_mv / 1000:.2f} V per cell "
+                     f"({s.cut_mv * s.cells / 1000:.2f} V pack)")
+    if detected:
+        lines.append(detected)
+    text = "\n".join(lines) + "\n\nDoes this match the connected battery?"
     return text, unchecked
