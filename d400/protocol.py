@@ -4,7 +4,8 @@ Reconstructed by static analysis. Read commands checked on a D400 (firmware 1.04
 start, stop and write have not been verified on hardware.
 Offsets below match the original program's buffer, where byte 0 is the HID report ID.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Optional
 
 VENDOR_ID, PRODUCT_ID = 0x0000, 0x0001
 D400_CORE_TYPE = "100123"
@@ -46,12 +47,20 @@ def start_problem(settings, live) -> str:
     return ""
 
 
-def status_text(status: int) -> str:
+def status_text(status: int, mode: str = "", phase: str = "") -> str:
+    """Name of a channel's state. Status 1 was seen on charges and balances, 2 on a discharge.
+
+    The charger does not say balance apart from charge, so "Balancing" needs `mode`, the
+    action this program started (see Service); without it status 1 reads "Charging".
+    """
     if status >= 128:
         i = status - 128
         return "Error: " + (ERRORS[i] if i < len(ERRORS) else f"code {i}")
-    if status in STATUS_WORKING:
-        return "Working"
+    if status == 1:
+        name = "Balancing" if mode == "BALANCE" else "Charging"
+        return f"{name} ({phase})" if phase else name
+    if status == 2:
+        return "Discharging"
     if status == STATUS_FINISHED:
         return "Finished"
     return "Idle"
@@ -144,6 +153,9 @@ class Realtime:
     probe_temp_c: int     # byte the original shows; 0 on a D400 with no probe seen
     charger_temp_c: int   # assumed meaning: the original ignores this byte
     cell_mv: list
+    state: str = field(default="", compare=False)  # set by a server: the state's name
+    remaining_s: Optional[int] = field(default=None, compare=False)  # estimate, from a server
+    remaining_to: str = field(default="", compare=False)  # what it counts down to
 
     @property
     def cell_count(self) -> int:

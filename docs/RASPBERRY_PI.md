@@ -194,6 +194,13 @@ from them when it connects. Anything you have already typed is left alone. Runs 
 the charger's own buttons, or before the server began remembering, are not known, and the
 form then shows the battery's defaults. The cell-count override is never remembered.
 
+**Phase and time left.** For a run started from the window the readout says
+"Charging (CC)" or "Charging (CV)" and, once the run is ten minutes old, "Left ~1:20 to CV"
+(charge, until full voltage), "to end" (CV, until the current has tapered) or "to cut-off"
+(discharge). These are worked out from the readings, not reported by the charger, and are
+rough: voltage curves are not straight, so a discharge in particular can be off by a factor
+of two until near the end. A run begun with the charger's own buttons shows neither.
+
 To switch control on, add `--allow-control` to the `ExecStart` line of the service and
 restart it; to switch it off again, remove it:
 

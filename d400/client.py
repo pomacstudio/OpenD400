@@ -39,7 +39,8 @@ def reading_from_dict(d):
         millivolts=round((d["volts"] or 0) * 1000), milliamps=round((d["amps"] or 0) * 1000),
         mah=d["mah"] or 0, probe_temp_c=d["probe_temp_c"] or 0,
         charger_temp_c=d["charger_temp_c"] or 0,
-        cell_mv=[round(v * 1000) if v else 0 for v in d["cells_v"]])
+        cell_mv=[round(v * 1000) if v else 0 for v in d["cells_v"]], state=d.get("state", ""),
+        remaining_s=d.get("remaining_s"), remaining_to=d.get("remaining_to", ""))
 
 
 class ApiClient:

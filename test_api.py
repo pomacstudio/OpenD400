@@ -1,4 +1,5 @@
 import json
+import math
 import threading
 import time
 import unittest
@@ -74,7 +75,7 @@ class ReadOnlyTests(unittest.TestCase):
         code, body = self.api.call("GET", "/channels/b/history?minutes=5")
         self.assertEqual(code, 200)
         self.assertGreater(len(body["readings"]), 0)
-        self.assertEqual(body["readings"][-1]["state"], "Working")
+        self.assertEqual(body["readings"][-1]["state"], "Charging")
 
     def test_token(self):
         self.assertEqual(self.api.call("GET", "/status", token=None)[0], 401)
@@ -128,7 +129,7 @@ class ControlTests(unittest.TestCase):
     def test_second_start_and_stop(self):
         self.assertEqual(self.api.call("POST", "/channels/A/start", GOOD)[0], 200)
         deadline = time.time() + 3
-        while time.time() < deadline and self.api.call("GET", "/status")[1]["channels"][0]["state"] != "Working":
+        while time.time() < deadline and self.api.call("GET", "/status")[1]["channels"][0]["state"] != "Charging":
             time.sleep(0.05)
         self.assertEqual(self.api.call("POST", "/channels/A/start", GOOD)[0], 409)
         self.assertEqual(self.api.call("POST", "/channels/A/stop", {})[0], 200)
@@ -319,7 +320,7 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(len(second.history[0]), kept)
             self.assertEqual(len(second.history[1]), 0)
             restored = second.recent(0, 5)
-            self.assertEqual(restored[0]["state"], "Working")
+            self.assertEqual(restored[0]["state"], "Charging")
             self.assertEqual(restored[0]["cell_count"], 2)
 
     def test_restore_ignores_damaged_rows_and_missing_folders(self):
@@ -452,3 +453,80 @@ class FormFieldsTests(unittest.TestCase):
         form.battery.current(0)
         form.battery_changed()
         self.assertEqual((form.mode.get(), form.vars["cutoff"].get()), ("DISCHARGE", "3.50"))
+
+
+class StateNameTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(p.status_text(1), "Charging")
+        self.assertEqual(p.status_text(1, "CHARGE"), "Charging")
+        self.assertEqual(p.status_text(1, "BALANCE"), "Balancing")
+        self.assertEqual(p.status_text(2), "Discharging")
+        self.assertEqual(p.status_text(2, "BALANCE"), "Discharging")
+        self.assertEqual(p.status_text(0, "BALANCE"), "Idle")
+
+    def test_balance_is_only_claimed_for_the_run_we_started(self):
+        from datetime import datetime, timedelta
+        from d400.service import Service, reading_dict
+        service = Service(make_connect(True, True))
+        service._remember_start(0, p.ChargeSettings(battery_type=0, cells=2, mode=4,
+                                                    charge_ma=1000, cut_mv_per_cell=3200))
+        live = p.Realtime(0, 1, 30, 8000, 1000, 5, 0, 20, [4000, 4000])
+        self.assertEqual((service._started_request(0, live) or {}).get("mode"), "BALANCE")
+        self.assertEqual(reading_dict(live, "t", "BALANCE")["state"], "Balancing")
+        later = p.Realtime(0, 1, 30 + 600, 8000, 1000, 5, 0, 20, [4000, 4000])
+        self.assertEqual(service._started_request(0, later), None)  # another run, begun elsewhere
+        self.assertEqual(service._started_request(1, live), None)   # nothing started on B
+        service.last_start[0]["time"] = (datetime.now() - timedelta(hours=1)).isoformat()
+        self.assertEqual(service._started_request(0, live), None)
+
+
+class ProgressTests(unittest.TestCase):
+    REQUEST = {"battery": "LiPo", "cells": 4, "mode": "CHARGE", "charge_a": 2.0,
+               "discharge_a": 1.0, "cut_off_v_per_cell": 3.2}
+
+    @staticmethod
+    def reading(seconds, volts, amps):
+        return p.Realtime(0, 1, seconds, round(volts * 1000), round(amps * 1000), 0, 0, 20,
+                          [4000, 4000, 4000, 4000])
+
+    def test_constant_current_counts_down_to_the_full_voltage(self):
+        from d400.estimate import progress
+        # 1 mV a second from 15.0 V; full is 16.8 V, so 1800 s from 15.0 V
+        history = [self.reading(s, 15.0 + (s - 900) / 1000, 2.0) for s in range(900, 1500)]
+        now = self.reading(1500, 15.6, 2.0)
+        out = progress(self.REQUEST, now, history)
+        self.assertEqual((out["phase"], out["remaining_to"]), ("CC", "CV"))
+        self.assertAlmostEqual(out["remaining_s"], 1200, delta=30)
+        self.assertEqual(p.status_text(1, "CHARGE", "CC"), "Charging (CC)")
+
+    def test_constant_voltage_counts_down_to_the_end_current(self):
+        from d400.estimate import progress
+        decay = lambda s: 2.0 * math.exp(-(s - 3000) / 600)
+        history = [self.reading(s, 16.8, decay(s)) for s in range(3000, 3600)]
+        now = self.reading(3600, 16.8, decay(3600))
+        out = progress(self.REQUEST, now, history)
+        self.assertEqual((out["phase"], out["remaining_to"]), ("CV", "end"))
+        # from the current now down to the assumed end current, 0.2 A: 600 * ln(decay(3600) / 0.2) seconds
+        self.assertAlmostEqual(out["remaining_s"], 600 * math.log(decay(3600) / 0.2), delta=30)
+
+    def test_discharge_and_unknowns(self):
+        from d400.estimate import progress
+        request = dict(self.REQUEST, mode="DISCHARGE")
+        history = [self.reading(s, 15.0 - (s - 900) / 1000, 1.0) for s in range(900, 1500)]
+        now = self.reading(1500, 14.4, 1.0)
+        self.assertAlmostEqual(progress(request, now, history)["remaining_s"], 1600, delta=30)
+        self.assertEqual(progress(request, self.reading(100, 15, 1.0), [])["remaining_s"], None)
+        self.assertEqual(progress({}, now, history)["phase"], "")
+        nickel = dict(self.REQUEST, battery="NiMH")
+        self.assertEqual(progress(nickel, now, history)["remaining_s"], None)
+        self.assertEqual(progress(self.REQUEST, self.reading(60, 14, 0.2), [])["phase"], "")
+
+    def test_the_api_carries_it(self):
+        from d400.service import reading_dict
+        d = reading_dict(self.reading(10, 16.8, 1.0), "t", "BALANCE",
+                         {"phase": "CV", "remaining_s": 90, "remaining_to": "end"})
+        self.assertEqual((d["state"], d["remaining_s"], d["remaining_to"]),
+                         ("Balancing (CV)", 90, "end"))
+        from d400.client import reading_from_dict
+        back = reading_from_dict(d)
+        self.assertEqual((back.state, back.remaining_s), ("Balancing (CV)", 90))

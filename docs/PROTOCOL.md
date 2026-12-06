@@ -40,6 +40,17 @@ Whatever the charger does send back is written to the log (`journalctl -u d400-a
 were sent (battery type, mode, currents and the discharge cut-off) were applied as chosen
 has to be checked on the charger's screen.
 
+## What the charger does not report
+
+There is no constant-current / constant-voltage flag and no time-left field in the live
+reply that anyone has found; the original software shows neither. `d400/estimate.py` works
+both out from voltage, current and the settings this program started the run with:
+CC while the current is near the set value, CV once the pack is near full voltage and the
+current falls. The time left is a rough estimate (see the file's docstring); the end current of
+a CV charge is an assumption (10 % of the set current). The log now keeps the whole 64-byte
+reply, so bytes 34 to 63 and the unexplained bytes 3 and 4 can be compared across a CC to CV
+switch to look for a real indicator.
+
 ## Open questions
 
 - The power-distribution byte in system settings is not understood. It is written back as read.
@@ -48,4 +59,6 @@ has to be checked on the charger's screen.
 - The charger temperature byte is inferred from replies; the original software ignores it.
 - The probe temperature byte reads 0 with no probe connected. Not checked with a probe.
 - While idle, time, voltage, current and capacity appear to be left over from earlier use.
-- How replies distinguish charge, balance and discharge is not yet known.
+- Live status byte: 2 was seen during a discharge, 1 during a charge and during a balance. The
+  charger does not tell charge and balance apart in the reply (bytes 3 and 4 were not found to
+  help), so the server names a balance only when it started that run itself.

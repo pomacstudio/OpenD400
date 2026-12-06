@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import protocol as p
 from .device import DeviceError
+from .estimate import progress
 from .record import HEADER, csv_row, spread_mv
 from .runs import start_request
 
@@ -29,14 +30,21 @@ class NotConnected(Exception):
     pass
 
 
-def reading_dict(r, when):
-    """JSON-friendly reading. While idle the charger repeats old values, so they are null."""
+def reading_dict(r, when, mode="", info=None):
+    """JSON-friendly reading. While idle the charger repeats old values, so they are null.
+
+    `mode` is the action this program started on the channel, and `info` the result of
+    estimate.progress for it, if known (see Service)."""
     idle = r.status == 0
+    info = info or {}
     return {
         "channel": "AB"[r.port],
         "time": when,
         "status": r.status,
-        "state": p.status_text(r.status),
+        "state": p.status_text(r.status, mode, info.get("phase", "")),
+        "phase": info.get("phase") or None,
+        "remaining_s": info.get("remaining_s"),
+        "remaining_to": info.get("remaining_to") or None,
         "seconds": None if idle else r.seconds,
         "volts": None if idle else r.millivolts / 1000,
         "amps": None if idle else r.milliamps / 1000,
@@ -127,7 +135,9 @@ class Service:
         r = p.parse_realtime(raw)
         when = datetime.now().isoformat(timespec="seconds")
         with self._lock:
-            self.latest[port] = reading_dict(r, when)
+            request = self._started_request(port, r)
+            info = progress(request, r, self._this_run(port)) if request else None
+            self.latest[port] = reading_dict(r, when, (request or {}).get("mode", ""), info)
             if r.status in p.STATUS_WORKING:
                 self.history[port].append((time.time(), when, r))
         self._record(port, r, raw, when)
@@ -145,6 +155,33 @@ class Service:
             entry = saved.get(name) if isinstance(saved, dict) else None
             if isinstance(entry, dict) and isinstance(entry.get("request"), dict):
                 self.last_start[port] = entry
+
+    def _started_request(self, port, r):
+        """The start request of the running session, if it began at our last Start; else None.
+
+        The charger reports a charge and a balance alike, and not its settings, so only our own
+        record can tell. A run begun with the charger's buttons has no matching Start.
+        """
+        entry = self.last_start[port]
+        if not entry or r.status not in p.STATUS_WORKING:
+            return None
+        try:
+            begun = datetime.fromisoformat(entry["time"])
+            ours = abs((datetime.now() - begun).total_seconds() - r.seconds) < 120
+            return entry["request"] if ours and isinstance(entry["request"], dict) else None
+        except (KeyError, ValueError, TypeError):
+            return None
+
+    def _this_run(self, port, limit=900):
+        """The newest readings of the current session, oldest first (caller holds the lock)."""
+        run = []
+        for _stamp, _when, x in reversed(self.history[port]):
+            if run and x.seconds >= run[-1].seconds:
+                break  # the session before this one
+            run.append(x)
+            if len(run) >= limit:
+                break
+        return run[::-1]
 
     def _remember_start(self, port, settings):
         self.last_start[port] = {"time": datetime.now().isoformat(timespec="seconds"),

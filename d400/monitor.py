@@ -89,7 +89,7 @@ class Panel(ttk.Frame):
         self.controls.start_button["state"] = ("disabled" if r.status in p.STATUS_WORKING
                                                else "normal")
         idle = r.status == 0
-        lines = [p.status_text(r.status), ""]
+        lines = [r.state or p.status_text(r.status), ""]
         if not idle:
             lines += [
                 f"Time     {r.seconds // 3600:02}:{r.seconds // 60 % 60:02}:{r.seconds % 60:02}",
@@ -97,6 +97,8 @@ class Panel(ttk.Frame):
                 f"Current  {r.milliamps / 1000:.2f} A",
                 f"Capacity {r.mah} mAh",
             ]
+            if r.remaining_s is not None:
+                lines.append(f"Left     ~{clock(r.remaining_s)} to {r.remaining_to}")
         lines.append(f"Charger  {r.charger_temp_c} °C")
         if r.probe_temp_c:
             lines.append(f"Probe    {r.probe_temp_c} °C")
