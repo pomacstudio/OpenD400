@@ -24,7 +24,7 @@ END_MV_PER_CELL = (4200, 3600, 4100, 4350, 1800, 1800, 2400)
 CUT_MV_PER_CELL = (3200, 2600, 3100, 3200, 1000, 1000, 1800)
 # Lowest discharge cut-off per cell this project accepts. These are conservative limits of
 # this project, not SkyRC's: the original software allows anything from 0 to 5 V.
-MIN_CUT_MV_PER_CELL = (3000, 2500, 3000, 3000, 900, 900, 1750)
+MIN_CUT_MV_PER_CELL = (3000, 2500, 2500, 3000, 900, 900, 1750)
 CUT_STEP_MV = 10
 MAX_CHARGE_MA, MAX_DISCHARGE_MA, CURRENT_STEP_MA = 20000, 5000, 100
 
